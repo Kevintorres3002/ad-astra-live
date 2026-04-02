@@ -1,0 +1,210 @@
+// This is your Prisma schema file
+// Ad Astra Live - Auto-Claim v1.0
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum Platform {
+  TIKTOK
+  INSTAGRAM
+}
+
+enum ProductStatus {
+  IDLE
+  LIVE_ACTIVE
+  SOLD_OUT
+  PAUSED
+}
+
+enum ClaimStatus {
+  RESERVED
+  PAYMENT_LINK_SENT
+  VERIFIED
+  EXPIRED
+  CANCELLED
+}
+
+enum LiveSessionStatus {
+  ACTIVE
+  ENDED
+  PAUSED
+}
+
+// ─────────────────────────────────────────────
+// VENDOR (Authentication)
+// ─────────────────────────────────────────────
+
+model Vendor {
+  id              String   @id @default(uuid())
+  email           String   @unique
+  passwordHash    String
+  displayName     String
+  whatsappNumber  String
+  platform        Platform @default(TIKTOK)
+  tiktokHandle    String?
+  instagramHandle String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  products     Product[]
+  liveSessions LiveSession[]
+  settings     VendorSettings?
+
+  @@map("vendors")
+}
+
+model VendorSettings {
+  id                    String  @id @default(uuid())
+  vendorId              String  @unique
+  vendor                Vendor  @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  autoReplyTemplate     String  @default("@{handle} ¡Felicidades! Es tuyo 🎉 Gestiona tu compra aquí: {link}")
+  claimKeywords         String[] @default(["mío", "lo quiero", "mio", "quiero", "MIOOO", "MIO"])
+  minReplyIntervalMs    Int     @default(3000)
+  overlayDurationMs     Int     @default(5000)
+  confettiEnabled       Boolean @default(true)
+  soundEnabled          Boolean @default(true)
+  whatsappMessageTemplate String @default("¡Hola! Quiero comprar el producto \"{productName}\" que gané en el live de {platform}.\nMi ID de adjudicación es: {claimId}.\nMi usuario es: @{handle}")
+
+  @@map("vendor_settings")
+}
+
+// ─────────────────────────────────────────────
+// PRODUCT
+// ─────────────────────────────────────────────
+
+model Product {
+  id             String        @id @default(uuid())
+  vendorId       String
+  vendor         Vendor        @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  name           String
+  description    String?
+  price          Float
+  totalStock     Int
+  availableStock Int
+  status         ProductStatus @default(IDLE)
+  keywords       String[]
+  imageUrl       String?
+  sku            String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  claims        Claim[]
+  liveProducts  LiveProduct[]
+
+  @@index([vendorId])
+  @@index([status])
+  @@map("products")
+}
+
+// ─────────────────────────────────────────────
+// LIVE SESSION
+// ─────────────────────────────────────────────
+
+model LiveSession {
+  id        String            @id @default(uuid())
+  vendorId  String
+  vendor    Vendor            @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  platform  Platform
+  roomId    String?
+  status    LiveSessionStatus @default(ACTIVE)
+  startedAt DateTime          @default(now())
+  endedAt   DateTime?
+
+  liveProducts LiveProduct[]
+
+  @@index([vendorId])
+  @@index([status])
+  @@map("live_sessions")
+}
+
+model LiveProduct {
+  id            String      @id @default(uuid())
+  liveSessionId String
+  liveSession   LiveSession @relation(fields: [liveSessionId], references: [id], onDelete: Cascade)
+  productId     String
+  product       Product     @relation(fields: [productId], references: [id])
+  activatedAt   DateTime    @default(now())
+  deactivatedAt DateTime?
+  order         Int         @default(0)
+
+  @@index([liveSessionId])
+  @@map("live_products")
+}
+
+// ─────────────────────────────────────────────
+// SOCIAL USER
+// ─────────────────────────────────────────────
+
+model SocialUser {
+  id               String   @id @default(uuid())
+  platform         Platform
+  platformUserId   String
+  handle           String
+  displayName      String?
+  profilePictureUrl String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  claims Claim[]
+
+  @@unique([platform, platformUserId])
+  @@index([platform, handle])
+  @@map("social_users")
+}
+
+// ─────────────────────────────────────────────
+// CLAIM (Adjudicación)
+// ─────────────────────────────────────────────
+
+model Claim {
+  id                 String      @id @default(uuid())
+  productId          String
+  product            Product     @relation(fields: [productId], references: [id])
+  socialUserId       String
+  socialUser         SocialUser  @relation(fields: [socialUserId], references: [id])
+  status             ClaimStatus @default(RESERVED)
+  serverTimestamp    DateTime    @default(now())
+  claimedAt          DateTime    @default(now())
+  whatsAppMessageSent Boolean    @default(false)
+  whatsAppLink       String?
+  rawMessage         String?
+  platform           Platform
+  verifiedAt         DateTime?
+  verifiedBy         String?
+  notes              String?
+  expiresAt          DateTime?
+
+  @@index([productId])
+  @@index([socialUserId])
+  @@index([status])
+  @@index([serverTimestamp])
+  @@map("claims")
+}
+
+// ─────────────────────────────────────────────
+// METRICS (Snapshots for analytics)
+// ─────────────────────────────────────────────
+
+model SessionMetric {
+  id              String   @id @default(uuid())
+  liveSessionId   String
+  totalClaims     Int      @default(0)
+  successfulClaims Int     @default(0)
+  failedClaims    Int      @default(0)
+  avgLatencyMs    Float    @default(0)
+  peakClaimsPerSec Float   @default(0)
+  recordedAt      DateTime @default(now())
+
+  @@index([liveSessionId])
+  @@map("session_metrics")
+}
